@@ -50,13 +50,31 @@ rolling alone.
 
 ## Caveats
 
+- **The 24-env cells above had 3 robots per terrain tile.** The generator has 8 columns and Isaac
+  Lab maps `num_envs>8` onto the same tile origins (`arange(n)//(n/8)`). With `randomize=False`
+  the stacked copies move in lockstep, which hides the overlap. Measured effect on the stair
+  score: 8 env 0.471 vs 12 env 0.475 vs 16 env 0.449 (**<=5 %**), so these numbers are not
+  materially distorted — but anyone running this grid **with DR on** must use 8 env per tile.
+  The DR driver defaults to `--envs 8` for that reason.
+- **`step_height` in this table is NOMINAL, not measured.** Isaac Lab draws
+  `difficulty = (row + U(0,1)) / num_rows` per block, so the real riser at row 4 is
+  **0.1482–0.1678 m (mean 0.1566)**, not 0.170; and row 0 is **0.0010–0.0310 m** — i.e.
+  "stairs level 0" is *not* flat. The earlier `step_height: 0.0` in the JSON was the row lower
+  bound only. `robogauge_dr.py` now records `step_height_measured{,_min,_max}`.
 - Formal budget (24 env x 700 steps) but **single seed**, no DR dimension in this table.
 - The slip-ratio metric is a **relative safety signal, not a calibrated friction coefficient**:
   PhysX reports the "normal" as world-vertical even on riser edges, and the contact point on a
   riser is often the edge, not the wheel bottom, so stair slip (~0.76) is likely biased high.
-- `step_height = 0.17 * level / 4`, i.e. lvl2 = 0.085 m, lvl4 = 0.170 m — recorded per cell in
-  `formal_summary2.json`.
 - Knee thresholds are hand-set for AS2-W, so scores are comparable **only within this harness**,
   never against RoboGauge's published numbers. Once the second backend (flatstep, 57 obs / 16 act,
   legs kp55/kd2) lands, scores are also **not** comparable across backends, because the gains and
   contract differ.
+
+## Domain randomisation (separate driver: `as2w_robogauge/dr.py` + `grid_dr.sh`)
+
+The codebase exposes **exactly one DR control: the boolean `cfg.randomize`**. There is no
+intensity knob, so `--dr K` means "independent realisation K" (`randomize=True`, `seed + 1000 + K`),
+**not** a DR level. Realisations 0/1/2 of the geometric-mean total: **0.223 / 0.599 / 0.469**
+(DR off: 0.672). On flat ground DR raises linear tracking error +37–74 % and angular drift
++56–93 %. The spread across realisations is large, so one DR number is not a statistic.
+
