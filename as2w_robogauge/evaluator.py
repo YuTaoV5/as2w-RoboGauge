@@ -19,7 +19,7 @@ EIGHT METRICS (mapped to AS2-W)
   5 attitude      attitude stability               1 - sin(tilt) of projected gravity
   6 torque_smooth torque smoothness                mean |tau_t - tau_{t-1}| / tau_limit
   7 zmp_margin    support-polygon margin           min signed distance of ZMP to support edges
-  8 friction      friction margin                  max |F_t| / (mu * F_n) over wheel contacts
+  8 friction      wheel slip ratio                 |v_slip| / (|v_hub| + |w|R) at loaded wheel contacts
 
 GROUPS
   Tracking : 1, 2
@@ -52,7 +52,26 @@ from isaaclab.app import AppLauncher  # noqa: E402
 
 ASSET = "/root/as2w/calibration/candidates/load-v0/as2w-load-v0.urdf"
 MASS = 26.0
-WHEEL_MU = 0.25          # flat effective friction (min-combine with the terrain material)
+
+# ---------------------------------------------------------------------------- #
+# friction / slip calibration (MEASURED on this L40, 2026-12-04, train-v9 model_8300)
+# ---------------------------------------------------------------------------- #
+# `net_forces_w` is the TOTAL contact force (normal + friction) in the WORLD frame. On
+# this IsaacSim 6.2 build the ContactSensor separates the two exactly:
+#     net_forces_w == net_normal_forces_w + net_friction_forces_w      (measured diff 0.0)
+#     net_normal_forces_w == (0, 0, F_n)     (|N_x|,|N_y| < 3e-5 N on flat AND 17 cm stairs)
+# so component 2 IS the contact normal and |F_t| = force[..., :2].norm(). The previous
+# metric framed that correctly; its bug was the constant WHEEL_MU = 0.25. Measured
+# |F_t|/F_n saturates at exactly 0.500 on both flat and stairs -> the scene's effective
+# friction coefficient is 0.50, so dividing by 0.25 doubled the ratio and pinned it at the
+# 2.0 clamp (old per-step q95 aggregate: flat 1.46, stairs-17cm 1.27 -- no discrimination).
+# A force ratio is the wrong QUANTITY for a wheel anyway: the tangential force is what the
+# policy demands, and it legitimately sits near the friction cone most of the run. The
+# standard wheel measure is SLIP, the speed of the wheel material point in the contact
+# patch relative to the ground; it is 0 for pure rolling and 1 for a fully locked wheel.
+WHEEL_RADIUS = 0.086       # `RADIUS` in common/environment.py (AS2-W wheel radius)
+FRICTION_LOAD_N = 20.0     # only score wheels that actually carry load
+SLIP_V_FLOOR = 0.05        # m/s denominator floor (standing-still noise cannot explode)
 
 # Sub-score mapping: each metric is normalised through an explicit, documented knee point.
 # `worse` is the value at which the sub-score reaches 0; `best` is where it saturates at 1.
@@ -64,7 +83,11 @@ KNEE = {
     "attitude":      dict(best=1.0,  worse=0.80),    # sin-free score, HIGHER is better
     "torque_smooth": dict(best=0.01, worse=0.20),    # LOWER is better
     "zmp_margin":    dict(best=0.06, worse=0.0),     # metres, HIGHER is better
-    "friction":      dict(best=0.2,  worse=1.0),     # ratio, LOWER is better
+    # wheel slip ratio, bounded [0,1]. MEASURED on train-v9/8300 (12 env x 300 steps,
+    # mean over steps of the per-step q95 over loaded wheels):
+    #     flat lvl0 0.370 | stairs lvl2 0.763 | stairs lvl4 0.762
+    # 0.10 = healthy rolling (median loaded wheel on flat is 0.05), 1.00 = locked wheel.
+    "friction":      dict(best=0.10, worse=1.00),    # slip ratio, LOWER is better
 }
 LOWER_IS_BETTER = {"track_lin", "track_ang", "power", "joint_limit", "torque_smooth",
                    "friction"}
@@ -254,18 +277,40 @@ def main():
                     if prev_tau is not None:
                         jt += float(((tau - prev_tau).abs().mean(1) / 60.0).mean())
                     prev_tau = tau.clone()
-                    # `net_normal_forces_w` carries ONLY the normal component, so using it for
-                    # the tangential term made the friction margin read 0 and score a false
-                    # perfect 1.0. Use the full 3-D contact force, keep only LOADED samples
-                    # (a wheel with fn ~ 0 makes |Ft|/(mu*Fn) explode to 1e5), and take a
-                    # high percentile instead of the max, which is dominated by single frames.
-                    force = tensor(env.sensor.data.net_forces_w)
-                    fn = force[:, env.foot_sensors, 2].clamp_min(0.0)
-                    ft = force[:, env.foot_sensors, :2].norm(dim=-1)
-                    loaded = fn > 20.0
+                    # ---- friction: wheel SLIP RATIO ------------------------------
+                    # FORMULA:
+                    #   v_slip    = v_hub + omega x (R * radial)          [m/s, world frame]
+                    #   radial    = (world_down projected perp. to the wheel axle), normalized
+                    #   axle      = wheel body-y axis in world (from body_link_quat_w)
+                    #   slip      = |v_slip.xy| / max(|v_hub.xy| + |omega|*R, 0.05)   in [0,1]
+                    # `omega` is the wheel BODY angular velocity (includes wheel spin and the
+                    # leg motion), so v_slip is the true velocity of the wheel material point
+                    # at the bottom of the wheel relative to the ground: 0 for pure rolling,
+                    # -> 1 for a locked/skidding wheel. The denominator is the
+                    # triangle-inequality bound, hence the ratio cannot exceed 1.
+                    # Only wheels carrying load are scored (an unloaded spinning wheel is not
+                    # a friction event); per step take the 95th percentile over loaded wheels
+                    # and average over steps, matching the previous aggregation.
+                    quat = tensor(d.body_link_quat_w)[:, env.wheel_bodies]
+                    qx, qy, qz, qw = quat.unbind(-1)
+                    axle = torch.stack((2.0 * (qx * qy - qz * qw),
+                                        1.0 - 2.0 * (qx * qx + qz * qz),
+                                        2.0 * (qy * qz + qx * qw)), -1)
+                    down = torch.zeros_like(axle)
+                    down[..., 2] = -1.0
+                    radial = down - (down * axle).sum(-1, keepdim=True) * axle
+                    radial = radial / radial.norm(dim=-1, keepdim=True).clamp_min(0.05)
+                    v_hub = tensor(d.body_link_lin_vel_w)[:, env.wheel_bodies]
+                    omega = tensor(d.body_link_ang_vel_w)[:, env.wheel_bodies]
+                    v_contact = v_hub + torch.cross(omega, WHEEL_RADIUS * radial, dim=-1)
+                    slip = (v_contact[..., :2].norm(dim=-1)
+                            / (v_hub[..., :2].norm(dim=-1)
+                               + WHEEL_RADIUS * omega.norm(dim=-1)).clamp_min(SLIP_V_FLOOR))
+                    fn = tensor(env.sensor.data.net_normal_forces_w)[
+                        :, env.foot_sensors, 2].clamp_min(0.0)
+                    loaded = fn > FRICTION_LOAD_N
                     if bool(loaded.any()):
-                        ratio = (ft[loaded] / (WHEEL_MU * fn[loaded])).clamp(0.0, 2.0)
-                        fric_samples.append(float(torch.quantile(ratio, 0.95)))
+                        fric_samples.append(float(torch.quantile(slip[loaded], 0.95)))
                     n += 1
             m = dict(track_lin=tlin / n, track_ang=tang / n, power=pw / n,
                      joint_limit=jl / n, attitude=att / n, torque_smooth=jt / max(1, n - 1),
