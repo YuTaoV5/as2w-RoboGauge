@@ -1,108 +1,81 @@
-﻿# AS2-W RoboGauge
+# AS2-W RoboGauge
 
-**涓€涓潰鍚?AS2-W 杞冻鍥涜冻鏈哄櫒浜猴紙12 鑵垮叧鑺?+ 4 杞級鐨?sim-to-sim 绛栫暐娴嬭瘎鍣紝缁撴瀯鍙傝€?[RoboGauge](https://github.com/wty-yy/RoboGauge)銆?*
+AS2-W 轮足机器人的仿真评估工具。用同一组速度指令和地形比较策略与动力学配置，检查 FSM 技能切换，并复核 AnyMotion 动作是否完整执行。
 
-> RoboGauge锛堣鏂?*Toward Reliable Sim-to-Real Predictability for MoE-based Robust Quadrupedal
-> Locomotion*锛夌敤**鍦板舰 脳 闅惧害 脳 鍩熼殢鏈哄寲**缃戞牸涓婄殑鍏」鎸囨爣銆佸垎 **Tracking / Safety / Quality**
-> 涓夌粍銆佷互**鍑犱綍骞冲潎**鍚堟垚涓€涓?sim-to-sim 棰勬祴鍒嗘暟锛屽苟鏄庣‘澹版槑璇ュ垎鏁版槸 proxy锛屼笉鍙崲绠椾负
-> 鐪熸満鎴愬姛鐜囥€佽缁?reward 鎴栧湴褰㈢瓑绾с€?>
-> 鏈」鐩妸璇ョ粨鏋勭Щ妞嶅埌 AS2-W锛屽苟**棰濆澧炲姞涓€涓?`reference` 缁?*锛欰S2-W 鏈変竴鏉″悓璇剧▼鐨勫畼鏂?> 杩愭帶杩愯鏁版嵁锛屽洜姝ゅЭ鎬佸彲浠ョ洿鎺ヤ笌瀹樻柟 p5鈥損95 濮挎€佸甫瀵圭収锛岃€屼笉鍙笌鎵嬪伐闃堝€兼瘮銆?> 杩欐槸涓?RoboGauge 鐨勪竴澶?*鏈夋剰宸紓**锛屼笉鏄鍘熸柟娉曠殑澶嶅埢銆?
----
+[示例报告](results/v449-l40/summary.md) · [MuJoCo 评测说明](docs/mujoco.md) · [原始数据](results/v449-l40) · [MIT License](LICENSE)
 
-## 1. 涓轰粈涔堥渶瑕佸畠
+## 快速开始
 
-鏈」鐩鍓嶇敤銆?1 椤归獙鏀跺垽鎹€嶅垽绛栫暐锛屽嚭鐜拌繃涓ゆ涓ラ噸鐨勫彛寰勫け鏁堬細
-
-1. **璁粌 reward 涓庨獙鏀跺弽鍚?*锛歚best.pt` 鎸夊洖鎶ラ€夊嚭鐨勬潈閲嶏紙86.03锛夋伆濂戒笉鍚堟牸锛?2. **銆?7 cm 妤兼楠屾敹銆嶅疄闄呭湪 0 cm 骞虫澘涓婃祴**锛氬湴褰?`max_init_terrain_level=0`锛岃€屾檵鍗囦唬鐮?   鍖呭湪 `if cfg.rough:` 閲岋紝瀵艰嚧 `step_height` 鎭掍负 0銆?
-绗?2 鐐硅姝ゅ墠鎵€鏈夋ゼ姊粨璁轰綔搴熴€傚洜姝ゆ湰娴嬭瘎鍣ㄧ殑**纭€ц璁?*鏄細
-
-> **姣忎釜 cell 蹇呴』璁板綍 `terrain` / `level` / `step_height`銆傛病鏈夎繖涓変釜鏁板瓧鐨勫垎鏁颁竴姒傛棤鏁堛€?*
-
-## 2. 鎸囨爣涓庡垎缁剕 # | 鎸囨爣 | 瀹氫箟 | 缁?| best 鈫?worse |
-|---|---|---|---|---|
-| 1 | `track_lin` | `|v_xy 鈭?cmd_xy| / max(|cmd_xy|, 0.10)` | Tracking | 0.02 鈫?0.25 |
-| 2 | `track_ang` | 鐩稿璇樊锛沗cmd_wz=0` 鏃舵敼鐢?`|wz| / 0.20` 缁濆闃堝€?| Tracking | 0.05 鈫?0.40 |
-| 3 | `power` | `mean |tau路dq| / 26 kg` [W/kg] | Quality | 4 鈫?30 |
-| 4 | `joint_limit` | 姣忓叧鑺傛寜瀹為檯 range 褰掍竴鍒颁腑鐐圭殑骞虫柟鍧囧€?| Safety | 0 鈫?0.25 |
-| 5 | `attitude` | `1 鈭?鈥杙roj_gravity_xy鈥朻 | Safety | 1 鈫?0.80 |
-| 6 | `torque_smooth` | `mean |螖tau| / 60 Nm` | Quality | 0.01 鈫?0.20 |
-| 7 | `zmp_margin` | CoM 鍒板洓杞敮鎾戝杈瑰舰杈圭晫鐨勮窛绂?[m] | Safety | 0.06 鈫?0.0 |
-| 8 | `friction` | 鍔犺浇鏍锋湰锛坄F_n > 20 N`锛変笂 `鈥朏_t鈥?(渭F_n)` 鐨?**p95**锛屛?0.25 | Safety | 0.2 鈫?1.0 |
-| 鈥?| `reference` | 閫愯吙 hip/thigh/calf 钀藉湪瀹樻柟 p5鈥損95 甯﹀唴鐨勬瘮渚?| Reference | 鈥?|
-
-```
-total = geomean( tracking, safety, quality, reference )     # 缁勫唴绠楁湳骞冲潎銆佺粍闂村嚑浣曞钩鍧?```
-
-鍑犱綍骞冲潎鐨勪綔鐢ㄤ笌 RoboGauge 鐩稿悓锛?*闃叉鍗曢」婊″垎鎺╃洊鐭澘**銆?
-## 3. 缁撴灉
-
-### 3.1 姝ｅ紡棰勭畻锛氳法 arm 妯瘎锛?4 env 脳 700 姝ワ級鈫?瑙?[`results/RESULTS.md`](results/RESULTS.md)
-
-**閫夌偣瑙勫垯鍦ㄧ湅鍒嗘暟涔嬪墠鍥哄畾**锛氫笁鏉?arm 閮藉彇**鍏卞悓杩唬鐐?8300**锛堟瘡鑷傞兘鏈?`model_8300`锛夛紝
-涓嶆寜鍒嗘暟鎸戙€傚彟鍔?`train-v5 @7200` 浣滀负鍙傜収琛屸€斺€斿畠鏄?*鏃ч獙鏀跺櫒鎶?11/11 PASS 鐨勯偅涓潈閲?*銆?
-| arm | TOTAL | tracking | safety | quality | reference | friction | 鍙伴樁涓?v_err |
-|---|---|---|---|---|---|---|---|
-| train-v5 @8300锛?7 cm 鍩虹嚎锛?| 0.599 | 0.234 | 0.641 | 0.987 | 0.871 | 0.59 | 0.771 |
-| train-v7b @8300锛? hip_hold 12锛?| 0.582 | 0.209 | 0.656 | 0.984 | 0.849 | 0.58 | 0.739 |
-| **train-v9 @8300锛? 鍙屼晶 root 甯︼級** | **0.641** | **0.303** | 0.623 | 0.988 | **0.907** | 0.70 | 0.762 |
-| **train-v5 @7200锛堟棫楠屾敹 11/11 PASS锛?* | **0.143** | **0.001** | 0.591 | 0.989 | 0.931 | 0.72 | 0.761 |
-
-> 鈿狅笍 **涓ょ粍鏁板瓧涓嶅彲娣风敤銆?* `friction` 鎸囨爣淇ソ鍚庯紙鍘?`WHEEL_MU=0.25` 閿欒銆佸疄娴嬫懇鎿﹂敟鍦?> **0.500** 楗卞拰锛屼笖鍔涙瘮涓嶉€傚悎浣滄粴鍔ㄨ疆鐨勫害閲?鈫?鏀逛负**婊戠Щ鐜?*锛塦safety` 涓?`total` 宸叉敼鍙橈紝
-> 鏂?knee 涓?`best 0.10 / worse 1.00`銆傛棫琛ㄤ粎瀛樹簬 git 鍘嗗彶銆?
-**鍥涙潯缁撹锛?*
-
-1. **鏃ч獙鏀跺櫒鍒や负 11/11 PASS 鐨勬潈閲嶏紝鍦ㄧ湡瀹炲彴闃朵笂鏄渶宸殑涓€涓?*锛?.138锛沗stairs lvl2/lvl4`
-   鐨?tracking 涓?**0.000**銆乣v_err` 0.737/0.786锛屽熀鏈笉鍔級銆傚師鍥犳槸鏃ч獙鏀舵祴鐨勬槸
-   `step_height = 0.000` 鐨勫钩鏉匡紝浜庢槸鎶婁竴涓笉浼氱埇妤肩殑绛栫暐鍒ゆ垚浜嗘渶濂姐€?2. **娌℃湁浠讳綍涓€鏉?arm 鑳藉湪鐪熷疄 17 cm 涓婅窡閫?*锛歚stairs lvl2/lvl4` 涓婃墍鏈夎噦 `v_err` 閮藉湪
-   0.73鈥?.79锛岀害涓烘寚浠?0.30 m/s 鐨勫洓鍒嗕箣涓€銆?3. **v9锛堝弻渚?root 甯︼級鏄渶涓嶅樊鐨勪竴鏉?*锛歍OTAL 0.620锛宺eference 鏈€濂斤紙0.907锛夛紝
-   骞冲湴璺熻釜涔熸渶濂斤紙`v_err` 0.070锛夈€?4. **闂涓嶅湪濮挎€併€佷笉鍦ㄨ兘鑰楋紝鑰屽湪鎺ㄨ繘**锛歚quality 鈮?0.99`銆乣reference 0.85鈥?.93`锛?   鑰?`tracking` 鍙湁 0.00鈥?.30銆?
-### 3.2 smoke 棰勭畻锛?2 env 脳 150 姝ワ紝鏃╂湡楠岃瘉鐢級
-
-```
-terrain  lvl  step_h  TOTAL  track   safe   qual    ref |  v_err  w_err  P W/kg  jlim   att  tau_j    zmp  fric
-flat       0   0.000  0.705  0.446  0.566  0.997  0.981 |  0.164  0.218     2.4 0.086 0.922  0.011  0.106  1.80
-stairs     0   0.000  0.635  0.294  0.569  0.994  0.979 |  0.205  0.262     2.5 0.094 0.930  0.012  0.104  1.79
-stairs     2   0.085  0.476  0.094  0.562  0.987  0.982 |  0.347  0.334     2.8 0.093 0.924  0.015  0.097  1.80
-stairs     4   0.170  0.452  0.076  0.564  0.985  0.982 |  0.360  0.347     2.9 0.092 0.925  0.016  0.103  1.79
-```
-
-
-## 4. 杩愯
-
-鍗曚釜 cell锛圛saac Lab 涓€涓繘绋嬪彧鑳藉缓涓€涓?env锛屾晠鎸?cell 鎷嗚繘绋嬶級锛?
-```bash
-cd /root/as2w
-./preflight/isaac-python him_official/robogauge_as2w.py \
-  --snapshot <run_dir> --weight model_7200.pt \
-  --terrain stairs --level 4 --envs 24 --steps 700 --stair-height 0.17
-```
-
-鏁翠釜缃戞牸 + 姹囨€伙細
+只需 Python 3.10 或更新版本，即可用仓库自带的数据生成报告。此步骤无需 GPU、仿真器或模型权重。
 
 ```bash
-bash him_official/robogauge_grid.sh <run_dir> model_7200.pt 24 700
+git clone https://github.com/YuTaoV5/as2w-RoboGauge.git
+cd as2w-RoboGauge
+python3 as2w_robogauge/mj_report.py results/v449-l40
 ```
 
-## 5. 宸茬煡闄愬埗锛堜笉瑕佽繃搴﹁В璇伙級
+报告会检查工况覆盖、重复记录、台阶高度和坡面初始化，再列出各配置的跟踪分数、登顶结果、下行结果和倾倒终止工况。
 
-- **knee 闃堝€兼槸鎵嬭鐨?*锛屾寜 AS2-W 閲忕骇浼拌锛?*涓嶆槸 RoboGauge 鐨勬爣瀹氭洸绾?*銆?  鍥犳鏈垎鏁板彧鑳?*鍦ㄥ悓涓€娴嬭瘎鍣ㄥ唴閮ㄦí鍚戞瘮杈?*锛?*涓嶅彲涓?RoboGauge 璁烘枃鍒嗘暟鎹㈢畻鎴栨í姣?*銆?- **ZMP**锛歊oboGauge 闈㈠悜鐐硅冻鍥涜冻锛岀敤鍥涚偣鏀拺澶氳竟褰紱AS2-W 鏄洓杞?*闈㈡帴瑙?*锛岃繖閲岀敤杞績鎶曞奖
-  杩戜技銆佸拷鐣ヨ疆鍗板搴?鈥斺€?淇濆畧杩戜技锛屼笉绛変环瀹炵幇銆?- **friction**锛氬悓涓婁负闈㈡帴瑙﹁繎浼硷紱涓斿綋鍓嶅洓鏍煎嚑涔庡悓鍊硷紙鈮?.80锛?1 琛ㄧず鎵€闇€鎽╂摝瓒呰繃 渭=0.25锛?  鍗虫墦婊戯級锛?*鎬€鐤戝瓨鍦ㄦ爣瀹氶棶棰?*锛屽皻闇€鏍″噯銆?- **鍩熼殢鏈哄寲缁村害鏈姞**锛圧oboGauge 鎶?DR 浣滀负缃戞牸涓€缁达級銆?- 缁撴灉鏉ヨ嚜 **smoke 棰勭畻**锛?2 env 脳 150 姝ワ級锛岄潪姝ｅ紡棰勭畻銆?- 璇勫垎瀵硅薄鏄?Isaac Lab 涓殑 16 缁村姩浣滃绾︼紙12 鑵夸綅缃?+ 4 杞€熷害锛夛紝瀹樻柟 kp40/kd1.0銆?
-## 6. 涓?RoboGauge 鐨勫樊寮傛眹鎬?
-| 椤?| RoboGauge | 鏈」鐩?|
-|---|---|---|
-| 鏈哄櫒浜?| Go2 绫荤偣瓒冲洓瓒?| AS2-W 杞冻锛堥潰鎺ヨЕ锛?|
-| 缁勬暟 | 3锛圱racking/Safety/Quality锛?| **4**锛? Reference锛屽洜鏈夊畼鏂瑰熀鍑嗗彲鐢級 |
-| ZMP | 鍥涚偣鏀拺澶氳竟褰?| 杞績鎶曞奖澶氳竟褰紙杩戜技锛?|
-| 鍩熼殢鏈哄寲 | 缃戞牸涓€缁?| 鏆傛湭鍔?|
-| 闃堝€兼爣瀹?| 璁烘枃鏍囧畾 | 鎵嬭锛屼粎鍐呴儴鍙瘮 |
-| 绛栫暐 | MoE | HIM锛堜及璁″櫒 + latent PPO锛?|
+示例包含 217 个行走工况、23 项原生技能诊断和 104 条 AnyMotion 动作。104 条动作均完成并通过严格判据。原生技能中有 6 项触发诊断标记，可在 [native.jsonl](results/v449-l40/native.jsonl) 查看具体状态。
 
-## 7. 寮曠敤
+## 选择评估入口
 
-- RoboGauge: <https://github.com/wty-yy/RoboGauge>
-  璁烘枃 *Toward Reliable Sim-to-Real Predictability for MoE-based Robust Quadrupedal Locomotion*
-- 瀹樻柟濮挎€佸甫鏁板€硷細鏉ヨ嚜鏈粨搴?AS2-W 椤圭洰鐨勫畼鏂硅繍鎺ч噰闆嗗垎鏋愶紙p5鈥損95 閫愯吙甯︼級
+| 评估对象 | 输入与输出 | 入口 |
+| --- | --- | --- |
+| MuJoCo · v449 | 342 维观测和 4 维记忆，输出 16 维动作和下一帧记忆 | [mj_rollout.py](as2w_robogauge/mj_rollout.py) |
+| MuJoCo · FSM 与 AnyMotion | 状态请求、动作编号 | [fsm_suite.py](as2w_robogauge/fsm_suite.py) |
+| Isaac Lab · HIM | 58 维观测，12 维腿部动作，轮速由命令生成 | [evaluator.py](as2w_robogauge/evaluator.py) · [域随机化](as2w_robogauge/dr.py) |
+| Isaac Lab · FlatStep v9 | 57 维观测，16 维腿轮动作 | [flat.py](as2w_robogauge/flat.py) |
 
-## 8. 璁稿彲
+各入口的观测布局、轮速控制和评分范围不同。比较两个模型时，请固定评估入口、机器人参数、地形、指令和测试时长。
 
-鏈粨搴撲唬鐮佷负 MIT銆俁oboGauge 鏈韩浜︿负 MIT锛涙湰浠撳簱**鏈鍒跺叾婧愮爜**锛屼粎渚濇嵁璁烘枃缁撴瀯鐙珛瀹炵幇銆?
+## 运行 MuJoCo 回归
+
+以下命令适用于 Linux 和 Python 3.12，从本仓库根目录执行。模型和场景分别来自 [as2w-fsm](https://github.com/YuTaoV5/as2w-fsm) 和 [as2w-mujoco](https://github.com/YuTaoV5/as2w-mujoco)。示例将两个依赖仓库克隆到相邻目录，并固定到报告使用的版本。
+
+```bash
+git clone https://github.com/YuTaoV5/as2w-fsm.git ../as2w-fsm
+git -C ../as2w-fsm checkout --detach f38ea780c1f3a96fa57c7a4e39020db02e3515fc
+git clone https://github.com/YuTaoV5/as2w-mujoco.git ../as2w-mujoco
+git -C ../as2w-mujoco checkout --detach ffebff33084e7e49047f322ad5516cfce9ea7686
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r ../as2w-mujoco/requirements.txt
+bash as2w_robogauge/mj_suite.sh ../as2w-fsm ../as2w-mujoco results/my-run
+```
+
+脚本会覆盖输出目录中的同名报告。每次实验建议使用新目录。行走入口校验固定的 v449 ONNX 哈希，替换模型前需同步更新模型身份与评测基线。
+
+| 输出文件 | 用途 |
+| --- | --- |
+| `final.jsonl` | 每个行走工况的地形、步长、跟踪误差、功率和终止状态 |
+| `native.jsonl` | FSM 技能进入、持续时间、退出状态和意外 PASSIVE |
+| `clips.jsonl` | 每条 AnyMotion 动作的完成情况、姿态误差和位移 |
+| `summary.md` | 汇总表及需复查的技能 |
+
+### 如何解读结果
+
+行走测试比较三套配置。A 使用原始 Y23，B 使用官方机器人和 PMSM 电机模型并保留原增益，C 使用官方机器人和官方增益。B、C 各测试三个物理步长。原生技能和 AnyMotion 使用各自在 FSM 中的执行环境。
+
+- **跟踪**分数越高，实际速度越接近指令。提前终止的工况只统计已执行帧，需同时查看倾倒记录。
+- **登顶**按基座位置和高度判定。逐轮落足、抬升余量和关节贴限仍需单独检查。
+- **技能诊断**记录状态机行为。进入目标状态后仍可能失稳，最终恢复站立也会保留中途保护记录。
+
+示例采用单次确定性仿真。分数用于同条件对照，不能换算成真机成功率。
+
+## Isaac Lab
+
+已有的 Isaac Lab 结果可直接汇总。
+
+```bash
+python3 as2w_robogauge/report.py results/robogauge_cells.jsonl
+```
+
+该入口读取含 `AS2W_GCELL` 的记录，按跟踪、安全、动作质量和参考姿态分组。MuJoCo 报告只提供其中部分指标，两类总分不可直接比较。重新采集 Isaac Lab 数据需要对应的训练工程、环境和 checkpoint。仓库中的网格脚本保留了原训练机路径，移植前请先检查路径和输出文件。
+
+## 贡献与许可
+
+提交问题时，请附上仓库提交号、模型 SHA256、仿真器版本、运行命令和可复现的工况记录。新增工况时请同步更新报告中的覆盖检查。
+
+评估方法参考 [RoboGauge](https://github.com/wty-yy/RoboGauge) 和论文 *Toward Reliable Sim-to-Real Predictability for MoE-based Robust Quadrupedal Locomotion*。本仓库代码采用 [MIT 许可证](LICENSE)。外部模型和资产遵循各自项目的许可条款。
