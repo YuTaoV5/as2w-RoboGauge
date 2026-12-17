@@ -18,6 +18,16 @@ python3 as2w_robogauge/mj_report.py results/v449-l40
 
 示例包含 217 个行走工况、23 项原生技能诊断和 104 条 AnyMotion 动作。104 条动作均完成并通过严格判据。原生技能中有 6 项触发诊断标记，可在 [native.jsonl](results/v449-l40/native.jsonl) 查看具体状态。
 
+## 地形与摩擦鲁棒性评分
+
+[评估协议与复现命令](docs/domain-randomization.md) · [扩展版对照报告](results/dr1/extended.md)
+
+AS2W-DR-1 对八种行走场景分别测试三档滑动摩擦。每对模型使用相同的质量、惯量、起始姿态和侧向推力扰动。搜索种子定位失败案例，质量种子决定百分制总分，压力种子单独报告。扩展版每个模型运行 1,200 次。
+
+```bash
+python3 as2w_robogauge/mj_score.py results/dr1/candidate_ext.jsonl --base results/dr1/base_ext.jsonl --json-out metrics.json
+```
+
 ## 选择评估入口
 
 | 评估对象 | 输入与输出 | 入口 |

@@ -53,7 +53,7 @@ def terrain(profile,case,dt):
         assert abs(geom.pos[2]+geom.size[2]-h*(i+1))<1e-6
     return s,heights,grade
 
-def run(job):
+def run(job, *, model="v449.onnx", domain=None):
     profile,dt,case=job
     old=profile=='A'
     lab=case in ('stairs','fast','angle','angle_neg','pause','turn','side','turn_neg','side_neg')
@@ -74,21 +74,48 @@ def run(job):
         d.qpos[2]=.46/math.cos(pitch)
         d.qpos[3:7]=[math.cos(pitch/2),0,math.sin(pitch/2),0]
     d.qpos[s.qadr]=f.STAND
+    if domain:
+        # MuJoCo mixes equal-priority contacts by max. Set both surfaces.
+        m.geom_friction[:,0]=domain['mu']
+        body=m.jnt_bodyid[0]
+        m.body_mass[body]*=domain['mass']
+        m.body_inertia[body]*=domain['mass']
+        mj.mj_setConst(m,mj.MjData(m))
+        d.qpos[1]+=domain['offset']
+        q=np.empty(4)
+        a=domain['yaw']/2
+        mj.mju_mulQuat(q,np.array([math.cos(a),0,0,math.sin(a)]),d.qpos[3:7])
+        d.qpos[3:7]=q
     mj.mj_forward(m,d)
     initial_penetration=max([0.]+[-float(c.dist) for c in d.contact])
+    lift=0.
+    if grade and domain and initial_penetration>.002:
+        lift=(initial_penetration+.0001)/math.cos(math.radians(grade))
+        d.qpos[2]+=lift
+        mj.mj_forward(m,d)
+        initial_penetration=max([0.]+[-float(c.dist) for c in d.contact])
     if grade and initial_penetration>.002:
         raise ValueError((grade,initial_penetration))
-    sk=f.FlatWalkY23(s,dict(policy_mem=f.load_policy_mem(Path('v449.onnx')),heading_assist=False))
+    sk=f.FlatWalkY23(s,dict(policy_mem=f.load_policy_mem(Path(model)),heading_assist=False))
     if old:s.set_gains(sk.kp,sk.kd)
     def advance(u):
         if old:s.apply(u);s.step()
         else:s.advance(u)
     for _ in range(50):advance(f.STAND)
     rows=[]
+    observed_mu=set()
+    if domain:
+        for c in d.contact:
+            if any(m.body_weldid[m.geom_bodyid[j]]==0 for j in c.geom):
+                observed_mu.add(round(float(c.friction[0]),5))
+        if observed_mu and observed_mu!={domain['mu']}:
+            raise ValueError(('contact friction',observed_mu,domain))
     settled_up=float(-s.gravity_b()[2])
     for i in range(550 if case=="pause" else 400 if stairs else 200):
         cmd=np.array(CASES[case],float)
         if (case=='stop' and i>=100) or (case=='pause' and 110<=i<260):cmd[:]=0
+        if domain:
+            d.xfrc_applied[body,1]=domain['push'] if domain['at']<=i<domain['at']+6 else 0.
         advance(sk.step(cmd))
         if not np.isfinite(d.qpos).all():raise ValueError(job)
         v=d.xmat[m.jnt_bodyid[0]].reshape(3,3).T@d.qvel[:3]
@@ -102,7 +129,7 @@ def run(job):
     ang=np.abs(w[:,5]-w[:,10])/np.where(np.abs(w[:,10])<.001,.2,np.abs(w[:,10]))
     score=lambda v,a,b:float(np.clip((b-v)/(b-a),0,1))
     tilt=bool(t[-1,6]<.53 or sk.fallen)
-    return dict(initial_penetration=initial_penetration,settled_up=settled_up,
+    return dict(spawn_lift=lift,contact_mu=sorted(observed_mu),initial_penetration=initial_penetration,settled_up=settled_up,
                 pause_x=float(t[110,0]) if case=='pause' and len(t)>110 else None,
                 block_clear=bool(case.startswith('block') and t[-1,0]>1.6 and abs(t[-1,1])<1 and not tilt),
                 terrain='lab' if lab else 'grade' if grade else 'boxes' if stairs else 'plane',
