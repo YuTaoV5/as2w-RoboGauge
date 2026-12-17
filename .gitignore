@@ -1,3 +1,10 @@
 ﻿__pycache__/
 *.pyc
 *.json.tmp
+# Local calibration and untracked runs
+**/log_ori/
+**/calibration.json
+**/private-dr2/
+**/*capture*.log
+**/dr2-runs/
+**/metrics.json

@@ -53,7 +53,7 @@ def terrain(profile,case,dt):
         assert abs(geom.pos[2]+geom.size[2]-h*(i+1))<1e-6
     return s,heights,grade
 
-def run(job, *, model="v449.onnx", domain=None):
+def run(job, *, model="v449.onnx", domain=None, experiment=None):
     profile,dt,case=job
     old=profile=='A'
     lab=case in ('stairs','fast','angle','angle_neg','pause','turn','side','turn_neg','side_neg')
@@ -89,21 +89,31 @@ def run(job, *, model="v449.onnx", domain=None):
     mj.mj_forward(m,d)
     initial_penetration=max([0.]+[-float(c.dist) for c in d.contact])
     lift=0.
-    if grade and domain and initial_penetration>.002:
+    if (grade or experiment) and domain and initial_penetration>.002:
         lift=(initial_penetration+.0001)/math.cos(math.radians(grade))
         d.qpos[2]+=lift
         mj.mj_forward(m,d)
         initial_penetration=max([0.]+[-float(c.dist) for c in d.contact])
-    if grade and initial_penetration>.002:
+    if (grade or experiment) and initial_penetration>.002:
         raise ValueError((grade,initial_penetration))
-    sk=f.FlatWalkY23(s,dict(policy_mem=f.load_policy_mem(Path(model)),heading_assist=False))
+    sensor=s
+    if experiment:
+        sensor=experiment.setup(s)
+    policy=experiment.policy if experiment else f.load_policy_mem(Path(model))
+    sk=f.FlatWalkY23(sensor,dict(policy_mem=policy,heading_assist=False))
     if old:s.set_gains(sk.kp,sk.kd)
     def advance(u):
         if old:s.apply(u);s.step()
         else:s.advance(u)
-    for _ in range(50):advance(f.STAND)
+    warm_mu=set()
+    for _ in range(50):
+        advance(f.STAND)
+        if experiment and not warm_mu:
+            for c in d.contact:
+                if any(m.body_weldid[m.geom_bodyid[j]]==0 for j in c.geom):
+                    warm_mu.add(round(float(c.friction[0]),5))
     rows=[]
-    observed_mu=set()
+    observed_mu=warm_mu
     if domain:
         for c in d.contact:
             if any(m.body_weldid[m.geom_bodyid[j]]==0 for j in c.geom):
@@ -111,12 +121,18 @@ def run(job, *, model="v449.onnx", domain=None):
         if observed_mu and observed_mu!={domain['mu']}:
             raise ValueError(('contact friction',observed_mu,domain))
     settled_up=float(-s.gravity_b()[2])
-    for i in range(550 if case=="pause" else 400 if stairs else 200):
+    ticks=550 if case=="pause" else 400 if stairs else 200
+    for i in range(experiment.ticks if experiment else ticks):
         cmd=np.array(CASES[case],float)
         if (case=='stop' and i>=100) or (case=='pause' and 110<=i<260):cmd[:]=0
+        if experiment:cmd=experiment.command(i)
         if domain:
             d.xfrc_applied[body,1]=domain['push'] if domain['at']<=i<domain['at']+6 else 0.
-        advance(sk.step(cmd))
+        target=sk.step(cmd)
+        if experiment:
+            experiment.apply(s,target)
+        else:
+            advance(target)
         if not np.isfinite(d.qpos).all():raise ValueError(job)
         v=d.xmat[m.jnt_bodyid[0]].reshape(3,3).T@d.qvel[:3]
         rows.append([*d.qpos[:3],*v[:2],d.qvel[5],-s.gravity_b()[2],sk.memory[0],*cmd,float(np.abs(d.qfrc_actuator[s.vadr]*s.dq16()).sum()/26)])
@@ -129,7 +145,16 @@ def run(job, *, model="v449.onnx", domain=None):
     ang=np.abs(w[:,5]-w[:,10])/np.where(np.abs(w[:,10])<.001,.2,np.abs(w[:,10]))
     score=lambda v,a,b:float(np.clip((b-v)/(b-a),0,1))
     tilt=bool(t[-1,6]<.53 or sk.fallen)
-    return dict(spawn_lift=lift,contact_mu=sorted(observed_mu),initial_penetration=initial_penetration,settled_up=settled_up,
+    extra={}
+    if experiment:
+        extra=dict(worst_tilt_deg=float(np.rad2deg(np.arccos(np.clip(t[:,6].min(),-1,1)))),
+                   worst_linear_error=float(np.linalg.norm(t[:,3:5]-t[:,8:10],axis=1).max()),
+                   worst_yaw_error=float(abs(t[:,5]-t[:,10]).max()),
+                   max_power=float(t[:,-1].max()),min_upright=float(t[:,6].min()),
+                   start_x=float(t[0,0]),reverse_progress=float(t[140,0]-t[-1,0]) if len(t)>140 else None,
+                   pause_x_entry=float(t[110,0]) if len(t)>110 else None,
+                   pause_distance=float(np.linalg.norm(t[259,:2]-t[135,:2])) if len(t)>259 else None)
+    return dict(**extra,spawn_lift=lift,contact_mu=sorted(observed_mu),initial_penetration=initial_penetration,settled_up=settled_up,
                 pause_x=float(t[110,0]) if case=='pause' and len(t)>110 else None,
                 block_clear=bool(case.startswith('block') and t[-1,0]>1.6 and abs(t[-1,1])<1 and not tilt),
                 terrain='lab' if lab else 'grade' if grade else 'boxes' if stairs else 'plane',
